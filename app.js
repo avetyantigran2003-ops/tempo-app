@@ -2,6 +2,7 @@ import { Tracker, dist, lineLength, km, clock, pace, splits, HIDE_RADIUS, GOOD_A
 import { PLANS, intervalAt, Coach, Guide, records, gpx } from './coach.js';
 import { PLACES } from './places.js';
 import { climb, height } from './elevation.js';
+import { cityLayer, inCity } from './citymap.js';
 import { NATIVE, LOCAL, call, uuid, localApi, kvLoad, kvSave, backup, restore, copyForGym, photo } from './native.js';
 
 // LOCAL: everything is saved on this phone, in the iPhone app and in the Home Screen version. NATIVE: the iPhone app only.
@@ -36,30 +37,34 @@ const attempt = async (fn) => { try { return await fn(); } catch (e) { toast(e.m
 const btn = (label, onclick, cls = '') => h('button', { type: 'button', className: 'btn ' + cls, onclick }, ...[label].flat());
 const when = (t) => new Date(t).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
-let me = null, tab = 'explore', counts = {}, saved = [], here = null, guide = null, photos = [], friendRoutes = [];
+let me = null, tab = 'today', counts = {}, saved = [], here = null, guide = null, photos = [], friendRoutes = [];
 const places = () => [...PLACES, ...friendRoutes.map((r) => ({ ...r, friend: true, about: LOCAL ? 'Your own route.' : `A route made by ${r.by}.` }))];
 
 // ---------- map ----------
 const YEREVAN = [40.1811, 44.5136];
 function makeMap(el, opts = {}) {
-  const m = L.map(el, { zoomControl: false, attributionControl: true, ...opts }).setView(YEREVAN, 13);
-  m.attributionControl.setPrefix(false);
-  L.tileLayer(NATIVE ? '/tile/{z}/{x}/{y}.png' : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, crossOrigin: !NATIVE, attribution: '© OpenStreetMap' }).addTo(m); return m;
+  const m = L.map(el, { zoomControl: false, attributionControl: true, minZoom: 10, maxZoom: 19, ...opts }).setView(YEREVAN, 13);
+  m.attributionControl.setPrefix(false); setBase(m, opts.detail ?? detail); return m;
+}
+// The clean map is drawn on the phone and covers Yerevan. The detailed one comes from OpenStreetMap and needs internet.
+let detail = load('detail') === true;
+function setBase(m, full) {
+  m.base?.remove(); m.full = full;
+  m.base = (full ? L.tileLayer(NATIVE ? '/tile/{z}/{x}/{y}.png' : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, crossOrigin: !NATIVE, detectRetina: true, attribution: '© OpenStreetMap' }) : cityLayer()).addTo(m);
 }
 const ICONS = {
   back: 'M15 5l-7 7 7 7', explore: 'M9 4 3 6.5v13L9 17l6 2.5 6-2.5V4l-6 2.5L9 4zm0 0v13m6-10.5v13', run: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm-2 5.5v7l5.5-3.500z', friends: 'M9 11a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zm-6 9c0-3.500 2.500-6 6-6s6 2.500 6 6m1-9.500a3 3 0 1 0-1-5.800M17.500 14.500c2.200.6 3.500 2.700 3.500 5.500',
   you: 'M4 20V10m5.300 10V4m5.400 16v-7M20 20V7', locate: 'M12 6a6 6 0 1 0 0 12 6 6 0 0 0 0-12zm0-4v4m0 12v4M2 12h4m12 0h4', draw: 'm4 20 1-4.500L16.500 4 20 7.500 8.500 19 4 20zM14 6.500 17.500 10', save: 'M6 3.500h12v17l-6-4.500-6 4.500z',
-  style: 'M12 3a9 9 0 1 0 0 18V3z M12 3a9 9 0 0 1 0 18', go: 'M8 5v14l11-7z', way: 'M12 21s7-6.200 7-11.500a7 7 0 0 0-14 0C5 14.800 12 21 12 21zm0-9a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5z', timer: 'M12 7v6l3.5 2M12 4.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM9.5 1.5h5', waves: 'M3 17h3.5V7h5v10h5V7H20', voice: 'M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11', share: 'M12 15V3.5M8 7l4-4 4 4M6 11.5H5V21h14v-9.5h-1', photo: 'M4 7h4l1.500-2.500h5L16 7h4v12H4zm8 9a3.200 3.200 0 1 0 0-6.400 3.200 3.200 0 0 0 0 6.400z',
+  layers: 'M12 3.500 3 8.500l9 5 9-5-9-5zM3.500 13l8.500 4.700L20.500 13', lock: 'M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3', today: 'M4 11l8-7 8 7v9h-5.500v-6h-5v6H4z', go: 'M8 5v14l11-7z', way: 'M12 21s7-6.200 7-11.500a7 7 0 0 0-14 0C5 14.800 12 21 12 21zm0-9a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5z', timer: 'M12 7v6l3.5 2M12 4.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM9.5 1.5h5', waves: 'M3 17h3.5V7h5v10h5V7H20', voice: 'M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11', share: 'M12 15V3.5M8 7l4-4 4 4M6 11.5H5V21h14v-9.5h-1', photo: 'M4 7h4l1.500-2.500h5L16 7h4v12H4zm8 9a3.200 3.200 0 1 0 0-6.400 3.200 3.200 0 0 0 0 6.400z',
 };
 function svgEl(tag, attrs, ...kids) { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); e.append(...kids); return e; }
 const icon = (n) => svgEl('svg', { viewBox: '0 0 24 24', class: 'icon', 'aria-hidden': 'true' }, svgEl('path', { d: ICONS[n] }));
 const label = (cls, text) => { const s = document.createElement('span'); s.className = cls; s.textContent = text; return L.divIcon({ className: '', iconSize: [0, 0], html: s }); };
-const drawRun = (m, segs) => segs.map((s) => L.polyline(s.map((p) => [p[0], p[1]]), { color: '#ff9c8f', weight: 6, lineJoin: 'round' }).addTo(m));
-const drawGuide = (m, path) => L.featureGroup([L.polyline(path, { color: '#000', weight: 11, opacity: .8, lineJoin: 'round' }), L.polyline(path, { color: '#ff9c8f', weight: 5, lineJoin: 'round' }),
-  L.circleMarker(path[0], { radius: 7, color: '#000', weight: 3, fillColor: '#fff', fillOpacity: 1 })]).addTo(m);
-const drawAhead = (m, path) => L.featureGroup([L.polyline(path, { color: '#000', weight: 9, opacity: .75 }), L.polyline(path, { color: '#fff', weight: 4, dashArray: '1 9', lineCap: 'round' })]).addTo(m);
-let bright = load('bright') === true;
-const paintStyle = () => document.body.classList.toggle('bright', bright);
+const BLUE = '#0a5fd8';
+const drawRun = (m, segs) => segs.map((s) => L.polyline(s.map((p) => [p[0], p[1]]), { color: BLUE, weight: 7, lineJoin: 'round' }).addTo(m));
+const drawGuide = (m, path) => L.featureGroup([L.polyline(path, { color: '#fff', weight: 12, lineJoin: 'round' }), L.polyline(path, { color: BLUE, weight: 6, lineJoin: 'round' }),
+  L.circleMarker(path[0], { radius: 8, color: BLUE, weight: 4, fillColor: '#fff', fillOpacity: 1 })]).addTo(m);
+const drawAhead = (m, path) => L.featureGroup([L.polyline(path, { color: '#fff', weight: 12, lineJoin: 'round' }), L.polyline(path, { color: '#8db6ef', weight: 7, lineJoin: 'round' })]).addTo(m);
 
 // ---------- recording ----------
 let run = null, watch = null, wake = null, gps = 'off';
@@ -190,27 +195,28 @@ addEventListener('online', () => me && flush());
 let map, line = [], dot, follow = true, friendMarks = [], ui = {}, pocket = null;
 function shell() {
   app.replaceChildren(h('div', { id: 'map' }), h('div', { id: 'view' }),
-    h('nav', { className: 'tabs', 'aria-label': 'Main' }, [['explore', 'Explore'], ['run', 'Run'], !LOCAL && ['friends', 'Friends'], ['you', 'You']].filter(Boolean).map(([id, name]) =>
+    h('nav', { className: 'tabs', 'aria-label': 'Main' }, [['today', 'Today'], ['explore', 'Routes'], ['run', 'Run'], !LOCAL && ['friends', 'Friends'], ['you', 'Progress']].filter(Boolean).map(([id, name]) =>
       h('button', { type: 'button', id: 'tab-' + id, onclick: () => go(id) }, icon(id), name))));
-  map = makeMap($('#map')); paintStyle(); map.on('dragstart', () => { follow = false; paint(); }); map.on('click', (e) => { if (drawing) { drawing.pts.push([+e.latlng.lat.toFixed(5), +e.latlng.lng.toFixed(5)]); paintDrawing(); } });
+  map = makeMap($('#map')); map.on('dragstart', () => { follow = false; paint(); }); map.on('click', (e) => { if (drawing) { drawing.pts.push([+e.latlng.lat.toFixed(5), +e.latlng.lng.toFixed(5)]); paintDrawing(); } });
 }
 function go(t) {
   tab = t; for (const b of document.querySelectorAll('.tabs button')) b.id === 'tab-' + t ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
   const onMap = t === 'run' || t === 'explore'; $('#map').style.visibility = onMap ? '' : 'hidden'; ui = {}; drawing = null;
   if (!run) onMap ? startGps() : stopGps();
-  $('#toast').classList.remove('on'); clearMap();
-  ({ explore: showExplore, run: showRun, friends: showFriends, you: showYou })[t]();
+  $('#toast').classList.remove('on'); clearMap(); document.body.classList.toggle('photo', t === 'today');
+  ({ today: showToday, explore: showExplore, run: showRun, friends: showFriends, you: showYou })[t]();
 }
 let guideLayer = null, exploreLayers = [], drawing = null;
 function clearMap() { guideLayer?.remove(); guideLayer = null; exploreLayers.forEach((l) => l.remove()); exploreLayers = []; }
 const fab = (name, text, onclick) => h('button', { type: 'button', className: 'fab', 'aria-label': text, title: text, onclick }, icon(name));
 const locate = () => { if (!here) { gps = 'wait'; startGps(); return toast('Looking for you. Allow location if iPhone asks.'); } follow = true; map.setView(here, 16); paint(); };
-const fabs = (...extra) => h('div', { className: 'fabs' }, fab('locate', 'Centre on me', locate), fab('style', 'Dark or bright map', () => { bright = !bright; save('bright', bright); paintStyle(); }), ...extra);
+const layersButton = () => { const b = fab('layers', 'Detailed map', () => { detail = !map.full; save('detail', detail); setBase(map, detail); b.setAttribute('aria-pressed', String(detail)); toast(detail ? 'Detailed map. It needs internet.' : 'Clean map. It works without internet.'); }); b.setAttribute('aria-pressed', String(!!map.full)); return b; };
+const fabs = (...extra) => h('div', { className: 'fabs' }, fab('locate', 'Centre on me', locate), ...(run ? [] : [layersButton()]), ...extra);
 function showRun() {
   document.body.classList.toggle('full', !!run); map.invalidateSize();
   clearMap(); guideLayer = guide ? drawAhead(map, guide.path) : null;
   ui = { status: h('span', { className: 'pill', role: 'status' }), 
-    km: h('span'), time: h('span'), now: h('b'), avg: h('b'), left: h('b'), lane: h('div', { className: 'lane', role: 'img' }, h('i')), phase: h('div', { className: 'phase' }), way: h('p', { className: 'way' }) };
+    km: h('span'), time: h('b'), now: h('b'), avg: h('b'), left: h('b'), lane: h('div', { className: 'lane', role: 'img' }, h('i')), phase: h('div', { className: 'phase' }), way: h('p', { className: 'way' }) };
   const share = !LOCAL && h('label', { className: 'switch' }, h('span', {}, 'Share live with friends', h('small', {}, `Hidden within ${HIDE_RADIUS} m of your start`)),
     h('input', { type: 'checkbox', checked: run ? run.share : load('share') === true, onchange: (e) => { save('share', e.target.checked); if (run) { run.share = e.target.checked; if (!run.share) stopLive(); keep(); } } }));
   const goal = h('select', { 'aria-label': 'Timer', onchange: () => { save('goal', +goal.value); if (NATIVE && +goal.value) call('allowAlerts'); } }, [0, 5, 10, 15, 20, 25, 30, 40, 45, 50, 60, 75, 90, 105, 120, 150, 180].map((m) => h('option', { value: String(m * 60) }, m ? m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}` : 'Off')));
@@ -221,15 +227,15 @@ function showRun() {
   const timer = h('div', { className: 'tools' }, tool('timer', 'Timer', () => goal.selectedOptions[0].textContent, goal),
     TOOLS && tool('waves', 'Intervals', () => PLANS[plan.value]?.short ?? 'Off', plan), TOOLS && tool('voice', 'Voice coach', () => voice.checked ? 'On' : 'Off', voice));
   const panel = run
-    ? h('div', { className: run.since ? 'panel rec' : 'panel' }, h('div', { className: 'two' }, h('div', {}, h('div', { className: 'big' }, ui.km), h('span', {}, 'km')), h('div', {}, h('div', { className: 'big' }, ui.time), h('span', {}, 'time'))),
-      ui.lane, h('div', { className: 'nums' }, run.goal > 0 && h('div', {}, ui.left, h('span', {}, 'timer left')), h('div', {}, ui.now, h('span', {}, 'pace now')), h('div', {}, ui.avg, h('span', {}, 'average'))), ui.phase, ui.way, share,
-      run.since ? h('div', { className: 'row fill' }, btn('Pocket screen', showPocket, 'quiet'), btn('Pause', pause)) : h('div', { className: 'row fill' }, btn('Finish', finish, 'quiet'), btn('Resume', resume)))
+    ? h('div', { className: run.since ? 'panel rec' : 'panel' }, h('div', { className: 'two' }, h('div', { className: 'big' }, ui.km), h('span', {}, 'km')), ui.lane, ui.way,
+      h('div', { className: 'nums' }, h('div', {}, ui.time, h('span', {}, 'Time')), h('div', {}, ui.now, h('span', {}, 'Pace now')), h('div', {}, ui.avg, h('span', {}, 'Average')), run.goal > 0 && h('div', {}, ui.left, h('span', {}, 'Timer left'))), ui.phase, share,
+      run.since ? h('div', { className: 'stop' }, h('button', { type: 'button', className: 'btn quiet round', 'aria-label': 'Pocket screen', title: 'Pocket screen', onclick: showPocket }, icon('lock')), btn('Pause', pause)) : h('div', { className: 'row fill' }, btn('Finish', finish, 'quiet'), btn('Resume', resume)))
     : h('div', { className: 'panel' }, guide
       ? h('div', { className: 'row between' }, h('div', {}, h('h2', {}, guide.name), h('p', { className: 'soft' }, `${km(guide.distance, 1)} km ${kind(guide)}`)), btn('Clear', () => { guide = null; showRun(); }, 'text'))
       : h('div', {}, h('h2', {}, 'Ready to run?'), h('p', { className: 'soft' }, NATIVE ? 'You can lock the phone while you run.' : 'Keep the screen on while you run. If you lock the phone, GPS stops.')), timer, share, btn('Start run', begin));
   $('#view').replaceChildren(h('div', { className: 'bar' }, ui.status), fabs(), panel);
-  $('#map').style.setProperty('--panel', panel.offsetHeight + 'px');
-  if (guide && !run) { follow = false; map.fitBounds(guideLayer.getBounds(), { paddingTopLeft: [30, 80], paddingBottomRight: [30, 260] }); }
+  $('#map').style.setProperty('--panel', panel.offsetHeight + 'px'); if (here && !inCity(here) && !map.full) setBase(map, true);
+  if (guide && !run) { follow = false; map.fitBounds(guideLayer.getBounds(), { paddingTopLeft: [30, 80], paddingBottomRight: [30, panel.offsetHeight + 24] }); }
   panelHeight = 0; if (run) { map.invalidateSize(); if (here && follow) map.setView(here, 16, { animate: false }); }
   paint(); pollFriends();
 }
@@ -244,7 +250,7 @@ function paint() {
   if (pocket && run) { pocket.km.textContent = km(run.tracker.distance); pocket.time.textContent = clock(elapsed()); }
   if (!map || (tab !== 'run' && tab !== 'explore')) return;
   if (here) {
-    dot ? dot.setLatLng(here) : (dot = L.marker(here, { icon: L.divIcon({ className: '', iconSize: [22, 22], html: '<div class="me"></div>' }), zIndexOffset: 1000, title: 'You' }).addTo(map), tab === 'run' && !guide && map.setView(here, 15));
+    dot ? dot.setLatLng(here) : (dot = L.marker(here, { icon: L.divIcon({ className: '', iconSize: [24, 24], html: '<div class="me"></div>' }), zIndexOffset: 1000, title: 'You' }).addTo(map), tab === 'run' && !guide && map.setView(here, 15));
     if (tab === 'run' && follow && !map.getBounds().pad(-0.3).contains(here)) map.panTo(here);
   }
   if (!ui.status) return;
@@ -270,18 +276,18 @@ async function pollFriends() {
 setInterval(pollFriends, 10000);
 // Black screen for the pocket: the phone stays awake, touches do nothing, hold to leave.
 function showPocket() {
-  let hold; const close = () => { pocket.el.remove(); pocket = null; };
+  let hold; const close = () => { pocket.el.remove(); pocket = null; document.body.classList.remove('dark'); };
   const p = { km: h('span'), time: h('b') };
   p.el = h('div', { className: 'pocket', role: 'dialog', 'aria-label': 'Pocket screen', tabIndex: -1, onpointerdown: () => { hold = setTimeout(close, 900); }, onpointerup: () => clearTimeout(hold), onpointercancel: () => clearTimeout(hold), onkeydown: (e) => e.key === 'Escape' && close() },
-    h('div', { className: 'big' }, p.km), h('div', { className: 'nums', style: 'justify-content:center' }, p.time), h('p', { className: 'small' }, 'Press and hold to go back'));
-  pocket = p; document.body.append(p.el); p.el.focus(); paint();
+    h('div', { className: 'big' }, p.km), h('div', { className: 'nums' }, p.time), h('p', { className: 'small' }, 'Press and hold to go back'));
+  pocket = p; document.body.classList.add('dark'); document.body.append(p.el); p.el.focus(); paint();
 }
 function finish() {
   const r = run, place = places().find((p) => p.id === r.placeId), hour = new Date().getHours();
   const title = h('input', { type: 'text', maxLength: 60, value: place?.name ?? (hour < 12 ? 'Morning run' : hour < 18 ? 'Afternoon run' : 'Evening run') }), shared = h('input', { type: 'checkbox', checked: true });
   const done = () => { if (NATIVE) { call('reset'); call('timer', { seconds: 0 }); } save('run', null); endTools(); run = null; guide = null; dot?.remove(); dot = null; close(); go('run'); };
   const enough = r.tracker.distance >= 20;
-  const close = sheet(enough && h('div', { className: 'medal' }, shape(r.tracker.segments)), h('h1', {}, enough ? 'Run complete' : 'Very short run'),
+  const mini = h('div', { className: 'mini' }), close = sheet(enough && mini, h('div', {}, h('h1', {}, enough ? 'Run complete' : 'Very short run')),
     h('div', { className: 'facts' }, fact(`${km(r.tracker.distance)} km`, 'distance'), fact(clock(elapsed()), 'time'), fact(pace(elapsed() / r.tracker.distance * 1000), 'per km')),
     r.tracker.gaps > 0 && h('p', { className: 'box' }, `GPS was missing ${r.tracker.lost ? `for ${clock(r.tracker.lost / 1000)}` : r.tracker.gaps === 1 ? 'once' : r.tracker.gaps + ' times'}${NATIVE ? '' : ', usually because the screen locked or another app was open'}. Your real distance is longer than this.`),
     enough && h('div', { className: 'box' }, h('label', {}, 'Name', title), !LOCAL && h('label', { className: 'switch' }, h('span', {}, 'Friends can see this run', h('small', {}, `The area ${HIDE_RADIUS} m around your start and end is hidden`)), shared)),
@@ -292,8 +298,10 @@ function finish() {
       done(); go('friends'); toast((await flush()) ? 'Run saved' : 'Saved on this phone. It uploads when you are online.'); if (tab === 'friends') showFriends();
     }),
     btn('Delete this run', () => confirm('Delete this run? It cannot be brought back.') && done(), 'text danger'));
+  if (enough) runMap(mini, r.tracker.segments);
 }
 
+const runMap = (el, segs) => { const all = segs.flat(), m = makeMap(el, inCity(all[0]) ? {} : { detail: true }); m.fitBounds(L.featureGroup(drawRun(m, segs)).getBounds(), { paddingTopLeft: [30, 24], paddingBottomRight: [30, 60], maxZoom: 17 }); };
 // ---------- sheets ----------
 function sheet(...kids) {
   const back = document.activeElement, el = h('div', { className: 'sheet', role: 'dialog', 'aria-modal': 'true', tabIndex: -1, onkeydown: (e) => e.key === 'Escape' && close() });
@@ -307,7 +315,7 @@ function shape(path) {
   if (!all.length) return svg;
   const xs = all.map((p) => p[0]), ys = all.map((p) => p[1]), x = Math.min(...xs), y = Math.min(...ys), s = 100 / Math.max(Math.max(...xs) - x, Math.max(...ys) - y, 1e-6);
   svg.setAttribute('viewBox', `-3 -3 ${(Math.max(...xs) - x) * s + 6} ${(Math.max(...ys) - y) * s + 6}`);
-  for (const seg of P) { const l = document.createElementNS(NS, 'polyline'); l.setAttribute('points', seg.map((p) => `${((p[0] - x) * s).toFixed(1)},${((p[1] - y) * s).toFixed(1)}`).join(' ')); for (const [a, v] of Object.entries({ fill: 'none', stroke: '#ff9c8f', 'stroke-width': 5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'vector-effect': 'non-scaling-stroke' })) l.setAttribute(a, v); svg.append(l); }
+  for (const seg of P) { const l = document.createElementNS(NS, 'polyline'); l.setAttribute('points', seg.map((p) => `${((p[0] - x) * s).toFixed(1)},${((p[1] - y) * s).toFixed(1)}`).join(' ')); for (const [a, v] of Object.entries({ fill: 'none', stroke: BLUE, 'stroke-width': 5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'vector-effect': 'non-scaling-stroke' })) l.setAttribute(a, v); svg.append(l); }
   return svg;
 }
 
@@ -338,7 +346,7 @@ let hot = null, cards = [], shown = [];
 function choose(p, fit = true) {
   chosen = p?.id ?? null; hot?.remove(); hot = null; if (!p) return;
   hot = drawGuide(map, p.path); exploreLayers.push(hot);
-  if (fit) map.fitBounds(hot.getBounds(), { paddingTopLeft: [28, 150], paddingBottomRight: [76, 190], maxZoom: 16 });
+  if (fit) map.fitBounds(hot.getBounds(), { paddingTopLeft: [28, 140], paddingBottomRight: [76, 235], maxZoom: 16 });
 }
 function showExplore() {
   document.body.classList.remove('full'); map.invalidateSize(); $('#map').style.setProperty('--panel', '0px'); follow = false;
@@ -348,7 +356,7 @@ function showExplore() {
   $('#view').replaceChildren(h('div', { className: 'top' }, h('div', { className: 'search' }, search, onlySaved), chips), fabs(fab('draw', 'Draw a route', startDrawing)), deck);
   function fill(keep = false) {
     clearMap(); hot = null; shown = matches();
-    exploreLayers = shown.flatMap((p) => [L.polyline(p.path, { color: '#ff9c8f', weight: 5, opacity: .42, lineJoin: 'round', interactive: false }).addTo(map),
+    exploreLayers = shown.flatMap((p) => [L.polyline(p.path, { color: BLUE, weight: 4, opacity: .35, lineJoin: 'round', interactive: false }).addTo(map),
       L.polyline(p.path, { weight: 26, opacity: 0 }).on('click', (e) => { L.DomEvent.stop(e); const i = shown.indexOf(p); cards[i].scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' }); choose(p); }).addTo(map)]);
     cards = shown.map((p) => {
       const pic = photos.find((x) => x.place === p.id), away = here && dist(here, p.path[0]);
@@ -378,7 +386,7 @@ function startDrawing() {
   }));
   drawing = { pts: [], loop, info, undo, ok };
   const panel = h('div', { className: 'panel' }, info, h('label', { className: 'switch' }, 'Finish where it starts', loop), name, h('div', { className: 'row fill' }, btn('Cancel', back, 'quiet'), undo, ok));
-  $('#view').replaceChildren(h('div', { className: 'bar' }, h('span', { className: 'pill' }, 'Tap the map along your route')), fabs(), panel);
+  $('#view').replaceChildren(h('div', { className: 'bar' }, h('span', { className: 'pill plain' }, 'Tap the map along your route')), fabs(), panel);
   $('#map').style.setProperty('--panel', panel.offsetHeight + 'px'); paintDrawing();
 }
 function paintDrawing() {
@@ -416,7 +424,7 @@ function placeSheet(p) {
     !p.rough && profile(p.path),
     h('p', { className: 'soft small' }, p.friend ? 'Distance and climb are estimates.' : 'Follows streets and paths from OpenStreetMap. Climb is an estimate. Check the path the first time you run it.'),
     p.friend && p.userId === me.id && btn('Delete this route', () => confirm('Delete this route?') && attempt(async () => { await api('DELETE', 'routes/' + p.id); friendRoutes = friendRoutes.filter((r) => r.id !== p.id); close(); go('explore'); }), 'text danger'));
-  fill(); const m = makeMap(mini); m.fitBounds(drawGuide(m, p.path).getBounds(), { padding: [24, 24] });
+  fill(); const m = makeMap(mini); m.fitBounds(drawGuide(m, p.path).getBounds(), { paddingTopLeft: [24, 24], paddingBottomRight: [24, 60] });
 }
 // Re-drawing the picture also removes the GPS position iPhone stores inside photos.
 async function shrink(file) {
@@ -448,45 +456,69 @@ async function showFriends() {
 async function runSheet(id) {
   const r = await attempt(() => api('GET', 'runs/' + id)); if (!r) return;
   const mini = h('div', { className: 'mini' }), sp = r.mine ? splits(r.segments) : [], slow = Math.max(...sp);
-  const close = sheet(h('div', {}, h('h1', {}, r.title), h('p', { className: 'soft' }, `${r.name}, ${when(r.start)}`)), r.segments.length ? mini : h('p', { className: 'soft' }, 'This run stayed close to its start, so the map is hidden.'),
+  const close = sheet(r.segments.length > 0 && mini, h('div', {}, h('h1', {}, r.title), h('p', { className: 'soft' }, `${LOCAL ? '' : r.name + ', '}${when(r.start)}`)), !r.segments.length && h('p', { className: 'soft' }, 'This run stayed close to its start, so the map is hidden.'),
     h('div', { className: 'facts' }, fact(`${km(r.distance)} km`, 'distance'), fact(clock(r.duration), 'time'), fact(pace(r.duration / r.distance * 1000), 'per km')),
     r.gaps > 0 && h('p', { className: 'soft small' }, 'GPS stopped during this run, so the real distance is longer.'),
     sp.length > 0 && h('div', { className: 'box' }, h('h2', {}, 'Each kilometre'), h('div', { className: 'splits' }, sp.flatMap((s, i) => [h('span', {}, String(i + 1)), h('i', { style: `width:${Math.round(s / slow * 100)}%` }), h('b', {}, pace(s))]))),
     r.mine && r.segments.length > 0 && h('div', { className: 'row fill' }, !NATIVE && btn([icon('share'), 'Share picture'], () => attempt(() => sharePicture(r))), btn('Export GPX', () => attempt(() => call('share', { name: `tempo-${new Date(r.start).toISOString().slice(0, 10)}.gpx`, text: gpx(r), type: 'application/gpx+xml' })), 'quiet')),
-    r.mine && btn(LOCAL ? 'Save as a route' : 'Save as a route for friends', () => { const name = prompt('Name this route'); if (name) attempt(async () => { await api('POST', 'routes', { runId: r.id, name }); toast('Route added to Explore'); }); }, 'quiet'),
+    r.mine && btn(LOCAL ? 'Save as a route' : 'Save as a route for friends', () => { const name = prompt('Name this route'); if (name) attempt(async () => { await api('POST', 'routes', { runId: r.id, name }); toast('Added to Routes'); }); }, 'quiet'),
     r.mine && btn('Delete run', () => confirm(LOCAL ? 'Delete this run?' : 'Delete this run for everyone?') && attempt(async () => { await api('DELETE', 'runs/' + r.id); close(); go(tab); }), 'text danger'));
-  if (r.segments.length) { const m = makeMap(mini); m.fitBounds(L.featureGroup(drawRun(m, r.segments)).getBounds(), { padding: [24, 24] }); }
+  if (r.segments.length) runMap(mini, r.segments);
 }
 async function sharePicture(r) {
   const W = 1080, H = 1350, c = h('canvas', { width: W, height: H }), x = c.getContext('2d'), P = r.segments.map((s) => s.map((p) => [p[1] * Math.cos(40.18 * Math.PI / 180), -p[0]])), all = P.flat();
-  await document.fonts.load('800 200px Digits'); x.fillStyle = '#ff9c8f'; x.fillRect(0, 0, W, 860); x.fillStyle = '#000'; x.fillRect(0, 860, W, H - 860);
+  await Promise.all([400, 600, 700, 800].map((w) => document.fonts.load(`${w} 40px Onest`))); x.fillStyle = BLUE; x.fillRect(0, 0, W, 860); x.fillStyle = '#fff'; x.fillRect(0, 860, W, H - 860);
   const xs = all.map((p) => p[0]), ys = all.map((p) => p[1]), x0 = Math.min(...xs), y0 = Math.min(...ys), w = Math.max(...xs) - x0, hh = Math.max(...ys) - y0, k = Math.min(860 / Math.max(w, 1e-6), 660 / Math.max(hh, 1e-6)), at = (p) => [(W - w * k) / 2 + (p[0] - x0) * k, 100 + (660 - hh * k) / 2 + (p[1] - y0) * k];
-  x.strokeStyle = '#000'; x.lineWidth = 16; x.lineCap = x.lineJoin = 'round'; for (const s of P) { x.beginPath(); s.forEach((p, i) => x[i ? 'lineTo' : 'moveTo'](...at(p))); x.stroke(); }
-  x.fillStyle = '#fff'; x.beginPath(); x.arc(...at(P[0][0]), 20, 0, 7); x.fill(); x.lineWidth = 9; x.stroke();
-  const t = (text, px, py, size, color, font = 'Digits', align = 'left', weight = 800) => { x.font = `${weight} ${size}px ${font}`; x.fillStyle = color; x.textAlign = align; x.fillText(text, px, py, W - 140); };
-  t(km(r.distance), 66, 1140, 300, '#fff'); x.font = '800 300px Digits'; const end = 66 + x.measureText(km(r.distance)).width; t('km', end + 18, 1140, 60, '#b8adaa', '-apple-system, sans-serif', 'left', 600);
-  t(clock(r.duration), W - 66, 1010, 110, '#fff', 'Digits', 'right'); t(`${pace(r.duration / r.distance * 1000)} per km`, W - 66, 1130, 80, '#ff9c8f', 'Digits', 'right');
-  t(r.title, 70, 1225, 46, '#fff', '-apple-system, sans-serif', 'left', 700); t(`${new Date(r.start).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}, Tempo`, 70, 1285, 36, '#b8adaa', '-apple-system, sans-serif', 'left', 500);
+  x.strokeStyle = '#fff'; x.lineWidth = 14; x.lineCap = x.lineJoin = 'round'; for (const s of P) { x.beginPath(); s.forEach((p, i) => x[i ? 'lineTo' : 'moveTo'](...at(p))); x.stroke(); }
+  x.fillStyle = BLUE; x.beginPath(); x.arc(...at(P[0][0]), 20, 0, 7); x.fill(); x.lineWidth = 10; x.stroke();
+  const t = (text, px, py, size, color, weight = 800, align = 'left') => { x.font = `${weight} ${size}px Onest, -apple-system, sans-serif`; x.letterSpacing = weight > 700 ? `${-size * .05}px` : '0px'; x.fillStyle = color; x.textAlign = align; x.fillText(text, px, py, W - 140); };
+  t(km(r.distance), 62, 1105, 230, '#0c1c33'); const end = 62 + x.measureText(km(r.distance)).width; t('km', end + 20, 1105, 56, '#0c1c33', 700);
+  t(clock(r.duration), W - 66, 1010, 76, '#0c1c33', 800, 'right'); t(`${pace(r.duration / r.distance * 1000)} per km`, W - 66, 1105, 50, BLUE, 700, 'right');
+  t(r.title, 70, 1210, 46, '#0c1c33', 700); t(`${new Date(r.start).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}, Tempo`, 70, 1275, 36, '#5b6b82', 400);
   const blob = await new Promise((ok) => c.toBlob(ok, 'image/png')); await call('share', { name: 'tempo-run.png', blob });
+}
+function backupNotice(mine, again) {
+  const kept = load('backup'), waiting = mine.length - (kept?.runs ?? 0), old = Date.now() - (kept?.at ?? Math.min(...mine.map((r) => r.start))) > 12096e5;
+  return LOCAL && waiting > 0 && (waiting >= 5 || old) && h('div', { className: 'notice' }, h('p', {}, h('b', {}, `${waiting} run${waiting === 1 ? ' is' : 's are'} not backed up.`), ' They are only on this iPhone.'), btn('Make a backup', () => attempt(async () => { if (await backup()) { toast('Backup made'); again(); } })));
+}
+const runRow = (r) => h('button', { type: 'button', className: 'box item', onclick: () => runSheet(r.id) }, h('b', {}, r.title), h('b', {}, `${km(r.distance)} km`), h('span', { className: 'soft small' }, when(r.start)), h('span', { className: 'soft small' }, `${pace(r.duration / r.distance * 1000)} per km`));
+// ---------- today ----------
+// A route for the day: a new one each morning, not much longer than what you already run.
+function routeOfDay(mine) {
+  const most = Math.max(5000, ...mine.slice(0, 20).map((r) => r.distance * 1.3)), list = PLACES.filter((p) => p.distance > 1000 && p.distance <= most), day = Math.floor((Date.now() - new Date().getTimezoneOffset() * 6e4) / 864e5);
+  return list[day * 3 % list.length];
+}
+async function showToday() {
+  document.body.classList.remove('full'); const hour = new Date().getHours(), night = hour < 6 || hour > 18, body = h('div', { className: 'over' });
+  const page = h('div', { className: 'page home' }, h('div', { className: 'hero' + (night ? ' night' : '') }, h('p', {}, new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })), h('h1', {}, `Good ${hour > 4 && hour < 12 ? 'morning' : hour > 11 && hour < 18 ? 'afternoon' : 'evening'}, `, h('br'), me.name)), body);
+  $('#view').replaceChildren(page);
+  const st = await api('GET', 'stats').catch(() => ({ mine: [] })); if (!page.isConnected) return;
+  const mine = st.mine.sort((a, b) => b.start - a.start), from = monday(Date.now()), goal = load('weekGoal') || 0, now = (new Date().getDay() + 6) % 7, p = routeOfDay(mine);
+  const days = Array.from({ length: 7 }, (_, i) => { const a = new Date(from); a.setDate(a.getDate() + i); const z = new Date(a); z.setDate(z.getDate() + 1); return mine.filter((r) => r.start >= +a && r.start < +z).reduce((n, r) => n + r.distance, 0); }), most = Math.max(...days, 3000), sum = days.reduce((a, b) => a + b, 0);
+  const use = () => { if (run) return toast('Finish your current run first.'); guide = p; go('run'); };
+  body.replaceChildren(...[h('div', { className: 'weekly' }, h('div', {}, h('p', { className: 'soft' }, 'This week'), h('div', { className: 'big' }, km(sum, 1), h('small', {}, goal ? `of ${goal} km` : 'km'))),
+      h('div', { className: 'days', role: 'img', 'aria-label': 'Kilometres on each day of this week' }, days.map((d, i) => h('span', { className: (d ? 'ran ' : '') + (i === now ? 'now' : '') }, h('i', { style: `height:${d ? Math.max(12, d / most * 58) : 6}px` }), 'MTWTFSS'[i])))),
+    h('button', { type: 'button', className: 'today', onclick: () => placeSheet(p) }, shape([p.path]), h('div', {}, h('span', {}, 'A route for today'), h('b', {}, p.name), h('span', {}, `${km(p.distance, 1)} km, ${span(p)}`))),
+    btn('Run this route', use), backupNotice(mine, showToday),
+    mine.length > 0 && h('h2', {}, 'Your last runs'), ...mine.slice(0, 3).map(runRow)].filter(Boolean));
 }
 const monday = (t, back = 0) => { const d = new Date(t); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - (d.getDay() + 6) % 7 - 7 * back); return +d; };
 function progress(mine) {
   const now = Date.now(), weeks = Array.from({ length: 12 }, (_, i) => { const from = monday(now, 11 - i), to = monday(now, 10 - i), l = mine.filter((r) => r.start >= from && r.start < to), sum = (k) => l.reduce((n, r) => n + (r[k] ?? 0), 0); return { from, distance: sum('distance'), duration: sum('duration'), climb: sum('climb') }; });
-  const most = Math.max(...weeks.map((w) => w.distance)) / 1000, top = [5, 10, 20, 30, 50, 80, 120, 200, 400].find((n) => n >= most) ?? Math.ceil(most), title = h('h2'), facts = h('div', { className: 'facts' });
+  const most = Math.max(...weeks.map((w) => w.distance)) / 1000, top = [5, 10, 20, 30, 50, 80, 120, 200, 400].find((n) => n >= most) ?? Math.ceil(most), title = h('p', { className: 'soft' }), facts = h('div', { className: 'facts' });
   const bars = weeks.map((w, i) => h('button', { type: 'button', 'aria-label': `Week of ${new Date(w.from).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}: ${km(w.distance, 1)} km`, onclick: () => pick(i) }, h('i', { style: `height:${w.distance ? Math.max(3, w.distance / 10 / top) : 1}%` })));
   const pick = (i) => { const w = weeks[i]; bars.forEach((b, n) => b.setAttribute('aria-pressed', String(n === i))); title.textContent = i === 11 ? 'This week' : `Week of ${new Date(w.from).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}`; facts.replaceChildren(fact(`${km(w.distance, 1)} km`, 'distance'), fact(clock(w.duration), 'time'), fact(`${w.climb} m`, 'climb, about')); };
   pick(11);
   const has = (k) => mine.some((r) => r.start >= monday(now, k) && (k === 0 || r.start < monday(now, k - 1))); let k = has(0) ? 0 : 1, streak = 0; while (has(k)) { streak++; k++; }
   const months = weeks.map((w, i) => { const m = new Date(w.from).toLocaleDateString('en-GB', { month: 'short' }); return h('span', {}, i === 0 || m !== new Date(weeks[i - 1].from).toLocaleDateString('en-GB', { month: 'short' }) ? m : ''); });
-  const goal = load('weekGoal') || 0, done = weeks[11].distance / 1000, C = 2 * Math.PI * 42;
+  const goal = load('weekGoal') || 0, done = weeks[11].distance / 1000;
   const pickGoal = h('select', { 'aria-label': 'Weekly goal', onchange: () => { save('weekGoal', +pickGoal.value || null); showYou(); } }, [0, 5, 10, 15, 20, 25, 30, 40, 50, 60, 80, 100].map((n) => h('option', { value: String(n) }, n ? `${n} km` : 'Off'))); pickGoal.value = String(goal);
-  const ring = svgEl('svg', { viewBox: '0 0 100 100', class: 'ring', 'aria-hidden': 'true' }, svgEl('circle', { cx: 50, cy: 50, r: 42, 'stroke-dasharray': '1.6 2.798' }), svgEl('circle', { cx: 50, cy: 50, r: 42, class: 'fill', 'stroke-dasharray': `${C * Math.min(1, goal ? done / goal : 0)} ${C}` }));
-  const best = records(mine), kept = load('backup'), waiting = mine.length - (kept?.runs ?? 0), old = Date.now() - (kept?.at ?? Math.min(...mine.map((r) => r.start))) > 12096e5;
-  return [LOCAL && waiting > 0 && (waiting >= 5 || old) && h('div', { className: 'notice' }, h('p', {}, h('b', {}, `${waiting} run${waiting === 1 ? ' is' : 's are'} not backed up.`), ' They are only on this iPhone.'), btn('Make a backup', () => attempt(async () => { if (await backup()) { toast('Backup made'); showYou(); } }))),
-    h('div', { className: 'goal' }, h('div', { className: 'dial' }, ring, h('div', {}, h('div', { className: 'big' }, km(weeks[11].distance, 1)), h('span', {}, 'km this week'))),
-      h('div', { className: 'row between' }, h('p', {}, !goal ? 'Choose how far you want to run each week.' : done >= goal ? 'Weekly goal done.' : `${km((goal - done) * 1000, 1)} km to go`), h('label', { className: 'pick' }, 'Weekly goal', pickGoal))),
-    h('div', { className: 'box week' }, title, facts, h('div', { className: 'chart' }, h('span', { className: 'soft small max' }, `${top} km`), h('div', { className: 'bars' }, bars), h('div', { className: 'months soft small' }, months))),
-    h('div', { className: 'pair' }, h('div', { className: 'box' }, h('h2', {}, 'Streak'), h('div', { className: 'big mid' }, String(streak), h('small', {}, streak === 1 ? 'week' : 'weeks')), h('p', { className: 'soft small' }, 'One run a week keeps it going.')),
+  const best = records(mine);
+  return [backupNotice(mine, () => showYou()),
+    h('div', { className: 'box' }, h('div', {}, h('h2', {}, 'This week'), h('div', { className: 'big mid', style: 'margin-top:14px' }, km(weeks[11].distance, 1), h('small', {}, goal ? `of ${goal} km` : 'km'))), goal > 0 && h('div', { className: 'fill-bar' }, h('i', { style: `width:${Math.min(100, done / goal * 100)}%` })),
+      h('div', { className: 'row between' }, h('p', {}, !goal ? 'How far do you want to run each week?' : done >= goal ? 'Weekly goal done.' : `${km((goal - done) * 1000, 1)} km to go`), h('label', { className: 'pick' }, goal ? 'Goal' : '', pickGoal))),
+    h('div', { className: 'box week' }, h('div', {}, h('h2', {}, 'Last 12 weeks'), title), facts, h('div', { className: 'chart' }, h('span', { className: 'soft small max' }, `${top} km`), h('div', { className: 'bars' }, bars), h('div', { className: 'months soft small' }, months))),
+    h('div', { className: 'pair' }, h('div', { className: 'box' }, h('h2', {}, 'Streak'), h('div', { className: 'big mid' }, String(streak), h('small', {}, streak === 1 ? 'week' : 'weeks')), h('p', { className: 'soft small' }, 'One run a week keeps it going')),
       h('div', { className: 'box' }, h('h2', {}, 'Longest run'), h('div', { className: 'big mid' }, km(Math.max(0, ...mine.map((r) => r.distance)), 1), h('small', {}, 'km')), h('p', { className: 'soft small' }, `${km(mine.reduce((n, r) => n + r.distance, 0), 0)} km in total`))),
     h('div', { className: 'box' }, h('h2', {}, 'Personal records'), best.length ? h('div', { className: 'best' }, best.map((b) => h('button', { type: 'button', onclick: () => runSheet(b.run.id) }, h('span', {}, b.label), h('span', { className: 'soft small' }, new Date(b.run.start).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })), h('b', {}, clock(b.seconds))))) : h('p', { className: 'soft' }, 'Run 1 km without stopping GPS and your first record shows here.'))].filter(Boolean);
 }
@@ -494,28 +526,27 @@ async function showYou(part = 'progress') {
   document.body.classList.remove('full');
   const box = h('div', { className: 'stack' }, h('p', { className: 'soft' }, 'Loading…')), count = h('p', { className: 'soft' });
   const seg = h('div', { className: 'seg', role: 'group', 'aria-label': 'Your page' }, [['progress', 'Progress'], ['runs', 'Runs'], ['photos', 'Photos'], ['more', 'More']].map(([k, t]) => h('button', { type: 'button', 'aria-pressed': String(k === part), onclick: () => showYou(k) }, t)));
-  $('#view').replaceChildren(h('div', { className: 'page' }, h('div', { className: 'who' }, h('span', { className: 'face', 'aria-hidden': 'true' }, me.name[0].toUpperCase()), h('div', {}, h('h1', {}, me.name), count)), seg, box));
+  $('#view').replaceChildren(h('div', { className: 'page' }, h('div', { className: 'row between' }, h('h1', {}, 'Progress'), count), seg, box));
   if (part === 'more' && LOCAL) {
     const pick = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: () => pick.files[0] && attempt(async () => { const n = await restore(pick.files[0]); toast(`Backup read: ${n} run${n === 1 ? '' : 's'}`); showYou('more'); }) });
     box.replaceChildren(h('div', { className: 'box' }, h('h2', {}, 'Send runs to My training'), h('p', {}, 'Copy your runs here, then open My training, go to Running and paste them. Runs already there are skipped.'), btn('Copy my runs', () => attempt(async () => { const n = await copyForGym(); toast(`${n} run${n === 1 ? '' : 's'} copied. Now paste in My training.`); }))),
       h('div', { className: 'box' }, h('h2', {}, 'Keep your runs safe'), h('p', {}, 'Everything is saved only on this iPhone. Deleting Tempo deletes your runs, so make a backup now and then and keep it in Files.'), btn('Make a backup', () => attempt(async () => { if (await backup()) toast('Backup made'); })), btn('Read a backup', () => pick.click(), 'quiet'), pick),
-      h('p', { className: 'soft small' }, `Map © OpenStreetMap contributors. Heights from Terrain Tiles (Mapzen, SRTM).${VERSION ? ` Version ${VERSION}.` : ''}`));
+      h('p', { className: 'soft small' }, `Map © OpenStreetMap contributors, through Overture Maps. Heights from Terrain Tiles (Mapzen, SRTM). Photos of the Cascade and Republic Square: Diego Delso, CC BY-SA 4.0, cropped.${VERSION ? ` Version ${VERSION}.` : ''}`));
   } else if (part === 'more') { box.replaceChildren(h('div', { className: 'box' }, h('h2', {}, 'Put Tempo on your iPhone'), h('p', {}, 'In Safari, tap Share, then Add to Home Screen. Open it from the icon and sign in once more.')), h('p', { className: 'soft small' }, 'Map © OpenStreetMap contributors. Heights from Terrain Tiles (Mapzen, SRTM).'), btn('Sign out', async () => { if (run) return toast('Finish your run first.'); if (await attempt(() => api('POST', 'logout'))) { save('me', null); location.reload(); } }, 'text')); }
   let st; try { st = await api('GET', 'stats'); } catch (e) { if (part !== 'more') box.replaceChildren(h('p', {}, e.message)); return; }
   if (!box.isConnected) return; const mine = st.mine.sort((a, b) => b.start - a.start); count.textContent = `${mine.length} run${mine.length === 1 ? '' : 's'}`;
   if (part === 'progress') box.replaceChildren(...progress(mine));
-  if (part === 'runs') box.replaceChildren(...(mine.length ? mine.map((r) => h('button', { type: 'button', className: 'box item', onclick: () => runSheet(r.id) }, h('b', {}, r.title), h('b', {}, `${km(r.distance)} km`), h('span', { className: 'soft small' }, when(r.start)), h('span', { className: 'soft small' }, `${pace(r.duration / r.distance * 1000)} per km`))) : [h('p', { className: 'soft' }, 'Your finished runs show here.')]));
+  if (part === 'runs') box.replaceChildren(...(mine.length ? mine.map(runRow) : [h('p', { className: 'soft' }, 'Your finished runs show here.')]));
   if (part === 'photos') { await refreshPlaces(); const own = photos.filter((x) => x.userId === me.id); box.className = own.length ? 'grid' : ''; box.replaceChildren(...(own.length ? own.map((x) => image(x, places().find((p) => p.id === x.place)?.name ?? 'Route')) : [h('p', { className: 'soft' }, 'Photos you add to routes show here.')])); }
 }
 
 // ---------- put it on the Home Screen ----------
 // Safari and the Home Screen app do not share saved runs, so this comes before anything can be saved in the wrong one.
-const logo = () => svgEl('svg', { viewBox: '16 14 70 74', 'aria-hidden': 'true' }, svgEl('path', { d: 'M28 30 H80 M55 30 L45 80', fill: 'none', stroke: '#ff9c8f', 'stroke-width': 11, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }), svgEl('circle', { cx: 68, cy: 74, r: 9, fill: '#fff' }));
+const logo = () => svgEl('svg', { viewBox: '16 14 70 74', 'aria-hidden': 'true' }, svgEl('path', { d: 'M28 30 H80 M55 30 L45 80', fill: 'none', stroke: BLUE, 'stroke-width': 11, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }), svgEl('circle', { cx: 68, cy: 74, r: 9, fill: '#0c1c33' }));
 function installPage() {
-  const art = shape([PLACES[0].path]); art.classList.add('art');
-  app.replaceChildren(h('main', { className: 'gate' }, art, h('div', { className: 'brand' }, logo(), h('h1', {}, 'Tempo'), h('p', { className: 'soft' }, 'Put it on your Home Screen. It takes a minute and is free.')),
+  document.body.classList.add('photo'); app.replaceChildren(h('main', { className: 'gate' }, h('div', { className: 'in' }, h('div', { className: 'brand' }, logo(), h('h1', {}, 'Tempo'), h('p', { className: 'soft' }, 'Put it on your Home Screen. It takes a minute and is free.')),
     h('ol', { className: 'steps' }, [['Tap Share ', icon('share'), ' in Safari. If you do not see it, tap ••• first.'], ['Choose Add to Home Screen. If you see Open as Web App, leave it on.'], ['Tap Add, then open Tempo from your Home Screen.']].map((t) => h('li', {}, h('span', {}, ...t)))),
-    btn('Just look around in Safari', () => { sessionStorage.setItem('stay', '1'); start(); }, 'text')));
+    btn('Just look around in Safari', () => { sessionStorage.setItem('stay', '1'); start(); }, 'text'))));
 }
 
 // ---------- sign in ----------
@@ -524,8 +555,7 @@ function gate(mode = 'login') {
   const join = mode === 'signup', f = (labelText, name, type, extra = {}) => h('label', {}, labelText, h('input', { name, type, required: true, ...extra })), err = h('p', { className: 'error', role: 'alert' });
   const form = h('form', { onsubmit: async (e) => { e.preventDefault(); err.textContent = ''; const b = form.querySelector('.btn'); b.disabled = true; try { me = await api('POST', mode, Object.fromEntries(new FormData(form))); save('me', me); enter(); } catch (x) { err.textContent = x.message; b.disabled = false; } } },
     join && f('Invite code', 'invite', 'text', { autocapitalize: 'none', autocomplete: 'off' }), f('Your name', 'name', 'text', { maxLength: 30, autocomplete: 'username' }), !LOCAL && f(join ? 'Choose a password (8 characters or more)' : 'Password', 'password', 'password', { minLength: join ? 8 : 1, autocomplete: join ? 'new-password' : 'current-password' }), err, h('button', { className: 'btn' }, LOCAL ? 'Continue' : join ? 'Join' : 'Sign in'));
-  const art = shape([PLACES[0].path]); art.classList.add('art');
-  app.replaceChildren(h('main', { className: 'gate' }, art, h('div', { className: 'brand' }, logo(), h('h1', {}, 'Tempo'), h('p', { className: 'soft' }, join ? 'Join your friends on Tempo.' : LOCAL ? 'Find your next run in Yerevan.' : 'Run Yerevan with your friends.')), form, !LOCAL && btn(join ? 'I already have an account' : 'I have an invite code', () => gate(join ? 'login' : 'signup'), 'text')));
+  document.body.classList.add('photo'); app.replaceChildren(h('main', { className: 'gate' }, h('div', { className: 'in' }, h('div', { className: 'brand' }, logo(), h('h1', {}, 'Tempo'), h('p', { className: 'soft' }, join ? 'Join your friends on Tempo.' : LOCAL ? 'Find your next run in Yerevan.' : 'Run Yerevan with your friends.')), form, !LOCAL && btn(join ? 'I already have an account' : 'I have an invite code', () => gate(join ? 'login' : 'signup'), 'text'))));
 }
 async function enter() {
   shell(); const old = load('run');
@@ -537,9 +567,13 @@ async function enter() {
     else { if (old.running && run.lastT > old.savedAt) run.active = old.active + run.lastT - old.savedAt; run.tracker.breakLine(); toast('Your run was kept. Tap Resume or Finish.'); }
   } else if (old?.tracker?.segments?.length) { run = { ...old, since: null, tracker: new Tracker(old.tracker) }; toast('Your run was kept. Tap Resume or Finish.'); }
   if (LOCAL && !NATIVE) navigator.storage?.persist?.().catch(() => {});
-  go(run ? 'run' : 'explore'); flush();
+  go(run ? 'run' : 'today'); flush();
 }
-if (!NATIVE && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if (!NATIVE && 'serviceWorker' in navigator) {
+  // A new version shows itself at once, but never during a run or while something is open.
+  if (navigator.serviceWorker.controller) navigator.serviceWorker.addEventListener('controllerchange', () => { if (me && !run && tab === 'today' && !$('.sheet')) location.reload(); });
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
 async function start() {
   try { me = await api('GET', 'me'); save('me', me); } catch (e) { me = e.offline || e.status >= 500 ? load('me') : null; }
   me ? enter() : gate();
