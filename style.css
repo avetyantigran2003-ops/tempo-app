@@ -84,6 +84,13 @@ input[type=text],input[type=password]{height:56px;border:1px solid var(--edge);b
 .mark{position:absolute;top:4px;right:6px;width:44px;display:grid;place-content:center}
 .badge{font-weight:700;font-size:13px;padding:3px 10px;border-radius:12px;background:#d8f1e2;color:#0b5a34}.badge.moderate{background:#ffe9c2;color:#6b4300}.badge.hard{background:#ffdedb;color:#8c1f1a}
 
+/* uncover Yerevan */
+.uncover{width:100%;text-align:left;padding:18px 20px}.uncover b{font-size:18px;font-weight:700;letter-spacing:-.01em}.uncover .row b:last-child{color:var(--blue);font-size:22px;font-weight:800}.uncover:active{opacity:.65}
+.city{gap:14px;padding-top:22px}.city h1{font-size:24px}.city .big{font-size:42px;color:var(--blue)}.city .fill-bar{background:var(--card)}
+.areas{display:flex;gap:8px;overflow-x:auto;margin:0 -22px;padding:0 22px;scrollbar-width:none}.areas::-webkit-scrollbar{display:none}.areas button{flex:none;display:flex;gap:7px;align-items:center;border-radius:22px;padding:0 16px;background:var(--card);font-weight:600;font-size:15px}.areas span{color:var(--soft)}.areas [aria-pressed=true]{background:var(--blue);color:#fff}.areas [aria-pressed=true] span{color:#fff}
+.area{transform:translate(-50%,-50%);display:inline-block;background:#fff;color:var(--ink);font:700 13px var(--text);padding:5px 11px;border-radius:14px;white-space:nowrap;box-shadow:var(--lift)}
+.fresh{color:var(--blue);font-weight:700;font-size:15px;margin-top:-8px}.won{display:flex;gap:14px;align-items:center;background:var(--pale);border-radius:22px;padding:16px 20px}.won .icon{width:32px;height:32px;color:var(--blue)}.won b{font-size:18px}
+
 /* one route, one run */
 .sheet{position:fixed;inset:0;z-index:2000;background:var(--bg);overflow-y:auto;padding:0 20px calc(28px + env(safe-area-inset-bottom));animation:up .28s cubic-bezier(.2,.8,.2,1)}@keyframes up{from{transform:translateY(40px);opacity:0}}
 .sheet>*{margin-bottom:22px}.sheet>.btn{display:flex;width:100%;margin-bottom:12px}
